@@ -1,23 +1,25 @@
 #!/bin/bash
 # Usage: ./run-rest.sh
 # Starts the Iceberg REST fixture in a container, then runs 05_rest_purge.py twice against it
-# (rest-catalog-purge off, then on) and prints the server's log lines about the purge.
+# (rest-catalog-purge off, then on) and 10_rest_unregister.py once. The container shares
+# /tmp/iceberg_warehouse with the Spark examples, so both write to the same files.
+# Needs Docker, plus the local Spark from run.sh.
 set -e
-IMAGE="${IMAGE:-rangareddy1988/ranga-spark4:1.0.0}"
+unset SPARK_HOME
 PACKAGE=org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.12.0
-IVY="${IVY_CACHE:-$HOME/.cache/iceberg-ivy}"; mkdir -p "$IVY"
-WH="$(mktemp -d)"; chmod 777 "$WH"
-docker network create icebergnet >/dev/null 2>&1 || true
-docker rm -f rest >/dev/null 2>&1 || true
-docker run -d --rm --name rest --network icebergnet -v "$WH":/tmp/restwh \
-  -e CATALOG_WAREHOUSE=file:///tmp/restwh -e CATALOG_IO__IMPL=org.apache.iceberg.hadoop.HadoopFileIO \
+WAREHOUSE=/tmp/iceberg_warehouse
+rm -rf "$WAREHOUSE" && mkdir -p "$WAREHOUSE" && chmod 777 "$WAREHOUSE"
+docker rm -f iceberg-rest >/dev/null 2>&1 || true
+docker run -d --rm --name iceberg-rest -p 8181:8181 -v "$WAREHOUSE":"$WAREHOUSE" \
+  -e CATALOG_WAREHOUSE=file://"$WAREHOUSE" -e CATALOG_IO__IMPL=org.apache.iceberg.hadoop.HadoopFileIO \
   apache/iceberg-rest-fixture >/dev/null
-sleep 12
+for i in $(seq 1 30); do curl -sf http://localhost:8181/v1/config >/dev/null && break; sleep 2; done
+run() { spark-submit --master "local[2]" --conf spark.ui.enabled=false --packages "$PACKAGE" "$@" 2>&1; }
 for flag in off on; do
-  docker run --rm --network icebergnet --entrypoint bash -v "$PWD":/work -v "$IVY":/ivy -v "$WH":/tmp/restwh -w /tmp "$IMAGE" -c "
-    spark-submit --master local[2] --conf spark.eventLog.enabled=false \
-      --conf spark.jars.ivy=/ivy --packages $PACKAGE /work/05_rest_purge.py $flag" 2>&1 | grep "^rest-catalog-purge"
+  run 05_rest_purge.py $flag | grep "^rest-catalog-purge"
 done
 echo "--- server log lines about the purge:"
-docker logs rest 2>&1 | grep -E "Manifests to delete|Dropped table"
-docker rm -f rest >/dev/null; docker network rm icebergnet >/dev/null
+docker logs iceberg-rest 2>&1 | grep -E "Manifests to delete|Dropped table"
+echo "--- unregister:"
+run 10_rest_unregister.py | grep -E "^(files|unregister|tables|rows)"
+docker rm -f iceberg-rest >/dev/null

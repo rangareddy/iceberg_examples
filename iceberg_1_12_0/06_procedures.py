@@ -1,22 +1,24 @@
 # Feature 6: sort_by, max-file-group-input-files and ignore_missing_files
-# Verified on the rangareddy1988/ranga-spark4:1.0.0 image (Spark 4.1.3) with Iceberg 1.12.0. Run with ./run.sh 06_procedures.py
+# Tested on a local Spark 4.1.4 (pip install pyspark==4.1.4) with Iceberg 1.12.0.
 
 from pyspark.sql import SparkSession
 import shutil
-shutil.rmtree("/tmp/lab112", ignore_errors=True)
+# start from empty warehouse, checkpoint and Spark warehouse folders
+for folder in ("/tmp/iceberg_warehouse", "/tmp/iceberg_spark_catalog_warehouse",
+               "/tmp/spark_warehouse", "/tmp/iceberg_checkpoints"):
+    shutil.rmtree(folder, ignore_errors=True)
 spark = (SparkSession.builder.master("local[2]")
   .config("spark.sql.catalogImplementation", "in-memory")
-  .config("spark.hadoop.fs.defaultFS", "file:///")
-  .config("spark.sql.warehouse.dir", "file:///tmp/lab112/sw")
+  .config("spark.sql.warehouse.dir", "file:///tmp/spark_warehouse")
   .config("spark.ui.enabled", "false")
   .config("spark.sql.shuffle.partitions", "2")
   .config("spark.sql.extensions", "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions")
   .config("spark.sql.catalog.iceberg_catalog", "org.apache.iceberg.spark.SparkCatalog")
   .config("spark.sql.catalog.iceberg_catalog.type", "hadoop")
-  .config("spark.sql.catalog.iceberg_catalog.warehouse", "file:///tmp/lab112/wh")
+  .config("spark.sql.catalog.iceberg_catalog.warehouse", "file:///tmp/iceberg_warehouse")
   .config("spark.sql.catalog.spark_catalog", "org.apache.iceberg.spark.SparkSessionCatalog")
   .config("spark.sql.catalog.spark_catalog.type", "hadoop")
-  .config("spark.sql.catalog.spark_catalog.warehouse", "file:///tmp/lab112/wh2")
+  .config("spark.sql.catalog.spark_catalog.warehouse", "file:///tmp/iceberg_spark_catalog_warehouse")
   .getOrCreate())
 spark.sparkContext.setLogLevel("ERROR")
 spark.sql("CREATE NAMESPACE IF NOT EXISTS iceberg_catalog.db")
@@ -54,7 +56,7 @@ print("files after:", spark.sql("SELECT count(*) FROM iceberg_catalog.db.f.files
 # snapshot with ignore_missing_files: delete one partition directory of the source
 spark.sql("CREATE TABLE default.src (id INT, p INT) USING parquet PARTITIONED BY (p)")
 spark.sql("INSERT INTO default.src VALUES (1, 1), (2, 2)")
-shutil.rmtree("/tmp/lab112/sw/src/p=2")
+shutil.rmtree("/tmp/spark_warehouse/src/p=2")
 attempt("snapshot without the flag",
         "CALL spark_catalog.system.snapshot(source_table => 'default.src', table => 'default.s_strict')")
 spark.sql("""CALL spark_catalog.system.snapshot(source_table => 'default.src', table => 'default.s_ignore',

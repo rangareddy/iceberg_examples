@@ -1,19 +1,21 @@
 # Feature 7: merge-append for Structured Streaming writes
-# Verified on the rangareddy1988/ranga-spark4:1.0.0 image (Spark 4.1.3) with Iceberg 1.12.0. Run with ./run.sh 07_streaming_merge_append.py
+# Tested on a local Spark 4.1.4 (pip install pyspark==4.1.4) with Iceberg 1.12.0.
 
 from pyspark.sql import SparkSession
 import shutil
-shutil.rmtree("/tmp/lab112", ignore_errors=True)
+# start from empty warehouse, checkpoint and Spark warehouse folders
+for folder in ("/tmp/iceberg_warehouse", "/tmp/iceberg_spark_catalog_warehouse",
+               "/tmp/spark_warehouse", "/tmp/iceberg_checkpoints"):
+    shutil.rmtree(folder, ignore_errors=True)
 spark = (SparkSession.builder.master("local[2]")
   .config("spark.sql.catalogImplementation", "in-memory")
-  .config("spark.hadoop.fs.defaultFS", "file:///")
-  .config("spark.sql.warehouse.dir", "file:///tmp/lab112/sw")
+  .config("spark.sql.warehouse.dir", "file:///tmp/spark_warehouse")
   .config("spark.ui.enabled", "false")
   .config("spark.sql.shuffle.partitions", "2")
   .config("spark.sql.extensions", "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions")
   .config("spark.sql.catalog.iceberg_catalog", "org.apache.iceberg.spark.SparkCatalog")
   .config("spark.sql.catalog.iceberg_catalog.type", "hadoop")
-  .config("spark.sql.catalog.iceberg_catalog.warehouse", "file:///tmp/lab112/wh")
+  .config("spark.sql.catalog.iceberg_catalog.warehouse", "file:///tmp/iceberg_warehouse")
   .getOrCreate())
 spark.sparkContext.setLogLevel("ERROR")
 spark.sql("CREATE NAMESPACE IF NOT EXISTS iceberg_catalog.db")
@@ -36,7 +38,7 @@ for name, extra in [("plain", {}), ("merge", {"use-merge-append-for-streaming": 
     q = (spark.readStream.format("rate").option("rowsPerSecond", 5).load()
          .writeStream.format("iceberg").options(**extra).outputMode("append")
          .trigger(processingTime="1 second")
-         .option("checkpointLocation", f"/tmp/lab112/ck_{name}").toTable(f"iceberg_catalog.db.st_{name}"))
+         .option("checkpointLocation", f"/tmp/iceberg_checkpoints/{name}").toTable(f"iceberg_catalog.db.st_{name}"))
     time.sleep(14)
     q.stop()
     snaps = spark.sql(f"SELECT count(*) FROM iceberg_catalog.db.st_{name}.snapshots").first()[0]
