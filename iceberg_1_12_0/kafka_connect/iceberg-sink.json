@@ -1,0 +1,14 @@
+{
+  "name": "iceberg-sink",
+  "config": {
+    "connector.class": "org.apache.iceberg.connect.IcebergSinkConnector",
+    "tasks.max": "2",
+    "topics": "events",
+    "iceberg.tables": "db.events",
+    "iceberg.catalog.type": "rest",
+    "iceberg.catalog.uri": "http://localhost:8181",
+    "iceberg.catalog.warehouse": "file:///tmp/iceberg_warehouse",
+    "iceberg.control.commit.interval-ms": "60000",
+    "iceberg.control.commit.max-consecutive-failures": "3"
+  }
+}
