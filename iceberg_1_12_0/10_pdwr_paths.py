@@ -1,4 +1,4 @@
-# Upgrade checklist: the two ways out for tables with position deletes
+# Upgrade runbook: the two ways out for PDWR tables, and the detection query
 # Part of the Apache Iceberg 1.12.0 upgrade guide: https://rangareddy.github.io/ApacheIceberg1120UpgradeGuide/
 # Run it with ./run.sh 10_pdwr_paths.py, or paste it into the PySpark shell from Step 2 of the guide.
 from pyspark.sql import SparkSession
@@ -59,6 +59,7 @@ except Exception as e:
     print('expected error:', ' | '.join(l.strip() for l in lines[:2])[:300])
 
 spark.sql("""
-    SELECT count(*) AS delete_rows, count(row) AS rows_with_row_data
+    SELECT COUNT(*) AS pdwr_delete_rows
     FROM iceberg_catalog.pdwr_db.trips_compact.position_deletes
+    WHERE row IS NOT NULL
 """).show()
