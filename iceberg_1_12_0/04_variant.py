@@ -1,4 +1,4 @@
-# Feature 4: a Variant column on a v3 table
+# Feature 4: a Variant column on a v3 table, and the shredded read failure
 # Part of the Apache Iceberg 1.12.0 upgrade guide: https://rangareddy.github.io/ApacheIceberg1120UpgradeGuide/
 # Run it with ./run.sh 04_variant.py, or paste it into the PySpark shell from Step 2 of the guide.
 from pyspark.sql import SparkSession
@@ -47,3 +47,32 @@ except Exception as e:
     java = getattr(e, "java_exception", None)
     lines = (java.getMessage() if java else str(e)).strip().splitlines()
     print('expected error:', ' | '.join(l.strip() for l in lines[:2])[:300])
+
+spark.sql("""
+    CREATE TABLE iceberg_catalog.variant_db.sensor_events_shredded (id INT, payload VARIANT)
+    USING iceberg
+    TBLPROPERTIES ('format-version' = '3', 'write.parquet.shred-variants' = 'true')
+""")
+spark.sql("""
+    INSERT INTO iceberg_catalog.variant_db.sensor_events_shredded VALUES
+        (1, parse_json('{"device": "dev_101", "temp": 21.5}')),
+        (2, parse_json('{"device": "dev_102", "temp": 19.0}'))
+""")
+
+# Projecting the Variant column works
+spark.sql("""
+    SELECT id, variant_get(payload, '$.device', 'string') AS device
+    FROM iceberg_catalog.variant_db.sensor_events_shredded ORDER BY id
+""").show()
+
+# This statement fails on purpose. In the PySpark shell you see the full traceback.
+try:
+    spark.sql("SELECT id FROM iceberg_catalog.variant_db.sensor_events_shredded ORDER BY id").show()
+except Exception as e:
+    java = getattr(e, "java_exception", None)
+    lines = (java.getMessage() if java else str(e)).strip().splitlines()
+    print('expected error:', ' | '.join(l.strip() for l in lines[:2])[:300])
+
+spark.conf.set("spark.sql.iceberg.vectorization.enabled", "false")
+spark.sql("SELECT id FROM iceberg_catalog.variant_db.sensor_events_shredded ORDER BY id").show()
+spark.conf.set("spark.sql.iceberg.vectorization.enabled", "true")
