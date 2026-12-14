@@ -1,29 +1,23 @@
-# Feature 5: DROP TABLE PURGE delegated to a REST catalog. Run with ./run-rest.sh, which starts the REST catalog first
-# Tested on a local Spark 4.1.4 (pip install pyspark==4.1.4) with Iceberg 1.12.0.
-
-import os, sys
+# Feature 5: DROP TABLE PURGE delegated to a REST catalog. Run with ./run-rest.sh
+# Part of the Apache Iceberg 1.12.0 upgrade guide: https://rangareddy.github.io/ApacheIceberg1120UpgradeGuide/
+# Run it with ./run-rest.sh, which starts the REST server first, or paste it into the PySpark shell once that server is up.
 from pyspark.sql import SparkSession
-flag = sys.argv[1] == "on"
-b = (SparkSession.builder.master("local[2]")
-  .config("spark.sql.catalogImplementation", "in-memory")
-  .config("spark.ui.enabled", "false")
-  .config("spark.sql.extensions", "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions")
-  .config("spark.sql.catalog.rest_catalog", "org.apache.iceberg.spark.SparkCatalog")
-  .config("spark.sql.catalog.rest_catalog.type", "rest")
-  .config("spark.sql.catalog.rest_catalog.uri", "http://localhost:8181")
-  .config("spark.sql.catalog.rest_catalog.io-impl", "org.apache.iceberg.hadoop.HadoopFileIO")
-  .config("spark.sql.catalog.rest_catalog.warehouse", "file:///tmp/iceberg_warehouse"))
-if flag:
-    b = b.config("spark.sql.catalog.rest_catalog.rest-catalog-purge", "true")
-spark = b.getOrCreate()
+
+spark = SparkSession.builder.getOrCreate()   # the PySpark shell already provides `spark`
 spark.sparkContext.setLogLevel("ERROR")
-t = "purge_on" if flag else "purge_off"
-spark.sql("CREATE NAMESPACE IF NOT EXISTS rest_catalog.db")
-spark.sql(f"CREATE TABLE rest_catalog.db.{t} (id INT) USING iceberg")
-spark.sql(f"INSERT INTO rest_catalog.db.{t} VALUES (1), (2)")
-def files():
-    d = f"/tmp/iceberg_warehouse/db/{t}"
-    return sum(len(f) for _, _, f in os.walk(d)) if os.path.exists(d) else 0
-print(f"rest-catalog-purge={'true' if flag else 'false'}  files before: {files()}")
-spark.sql(f"DROP TABLE rest_catalog.db.{t} PURGE")
-print(f"rest-catalog-purge={'true' if flag else 'false'}  files after: {files()}")
+
+import os
+
+spark.sql("CREATE NAMESPACE IF NOT EXISTS rest_catalog.rest_db")
+
+def files_on_disk(table):
+    folder = f"/tmp/iceberg_warehouse/rest_db/{table}"
+    return sum(len(files) for _, _, files in os.walk(folder)) if os.path.exists(folder) else 0
+
+for catalog, table in [("rest_catalog", "orders_default_purge"),
+                       ("rest_purge_catalog", "orders_delegated_purge")]:
+    spark.sql(f"CREATE TABLE {catalog}.rest_db.{table} (id INT) USING iceberg")
+    spark.sql(f"INSERT INTO {catalog}.rest_db.{table} VALUES (1), (2)")
+    print(f"{catalog}: files before the drop: {files_on_disk(table)}")
+    spark.sql(f"DROP TABLE {catalog}.rest_db.{table} PURGE")
+    print(f"{catalog}: files after the drop:  {files_on_disk(table)}")

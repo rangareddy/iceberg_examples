@@ -1,40 +1,49 @@
-# Feature 4: Variant on a v3 table
-# Tested on a local Spark 4.1.4 (pip install pyspark==4.1.4) with Iceberg 1.12.0.
-
+# Feature 4: a Variant column on a v3 table
+# Part of the Apache Iceberg 1.12.0 upgrade guide: https://rangareddy.github.io/ApacheIceberg1120UpgradeGuide/
+# Run it with ./run.sh 04_variant.py, or paste it into the PySpark shell from Step 2 of the guide.
 from pyspark.sql import SparkSession
-import shutil
-# start from empty warehouse, checkpoint and Spark warehouse folders
-for folder in ("/tmp/iceberg_warehouse", "/tmp/iceberg_spark_catalog_warehouse",
-               "/tmp/spark_warehouse", "/tmp/iceberg_checkpoints"):
-    shutil.rmtree(folder, ignore_errors=True)
-spark = (SparkSession.builder.master("local[2]")
-  .config("spark.sql.catalogImplementation", "in-memory")
-  .config("spark.sql.warehouse.dir", "file:///tmp/spark_warehouse")
-  .config("spark.ui.enabled", "false")
-  .config("spark.sql.shuffle.partitions", "2")
-  .config("spark.sql.extensions", "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions")
-  .config("spark.sql.catalog.iceberg_catalog", "org.apache.iceberg.spark.SparkCatalog")
-  .config("spark.sql.catalog.iceberg_catalog.type", "hadoop")
-  .config("spark.sql.catalog.iceberg_catalog.warehouse", "file:///tmp/iceberg_warehouse")
-  .getOrCreate())
+
+spark = SparkSession.builder.getOrCreate()   # the PySpark shell already provides `spark`
 spark.sparkContext.setLogLevel("ERROR")
-spark.sql("CREATE NAMESPACE IF NOT EXISTS iceberg_catalog.db")
 
-def attempt(label, sql):
-    """Run a statement and print either OK or the first line of the error."""
-    try:
-        spark.sql(sql)
-        print(label, "-> OK", flush=True)
-    except Exception as e:
-        je = getattr(e, "java_exception", None)
-        msg = je.getMessage() if je is not None else str(e)
-        print(label, "-> ERROR:", " | ".join(l.strip() for l in msg.strip().splitlines()[:3])[:260], flush=True)
+# Step 3 of the guide creates every namespace once; this line makes the file runnable on its own.
+spark.sql("CREATE NAMESPACE IF NOT EXISTS iceberg_catalog.variant_db")
 
+spark.sql("""
+    CREATE TABLE iceberg_catalog.variant_db.sensor_events (id INT, payload VARIANT)
+    USING iceberg
+    TBLPROPERTIES ('format-version' = '3')
+""")
+spark.sql("""
+    INSERT INTO iceberg_catalog.variant_db.sensor_events VALUES
+        (1, parse_json('{"device": "dev_101", "temp": 21.5, "tags": ["indoor", "lab"]}')),
+        (2, parse_json('{"device": "dev_102", "temp": 19, "battery": {"level": 87}}')),
+        (3, parse_json('{"device": "dev_103", "temp": "n/a"}'))
+""")
 
-spark.sql("CREATE TABLE iceberg_catalog.db.v (id INT, d VARIANT) USING iceberg TBLPROPERTIES ('format-version'='3')")
-spark.sql("""INSERT INTO iceberg_catalog.db.v SELECT 1, parse_json('{"a":1,"b":"x"}')""")
-spark.sql("""INSERT INTO iceberg_catalog.db.v SELECT 2, parse_json('{"a":2.5,"b":"y"}')""")
-spark.sql("""SELECT id, variant_get(d, '$.a', 'double') AS a, variant_get(d, '$.b', 'string') AS b
-             FROM iceberg_catalog.db.v ORDER BY id""").show()
-attempt("variant column on a v2 table",
-        "CREATE TABLE iceberg_catalog.db.v2t (id INT, d VARIANT) USING iceberg TBLPROPERTIES ('format-version'='2')")
+spark.sql("""
+    SELECT id,
+           variant_get(payload, '$.device', 'string')      AS device,
+           try_variant_get(payload, '$.temp', 'double')     AS temp,
+           variant_get(payload, '$.battery.level', 'int')   AS battery
+    FROM iceberg_catalog.variant_db.sensor_events
+    ORDER BY id
+""").show()
+
+spark.sql("""
+    SELECT id, payload:device::string AS device, payload:tags[0]::string AS first_tag
+    FROM iceberg_catalog.variant_db.sensor_events
+    ORDER BY id
+""").show()
+
+# This statement fails on purpose. In the PySpark shell you see the full traceback.
+try:
+    spark.sql("""
+        CREATE TABLE iceberg_catalog.variant_db.sensor_events_format_v2 (id INT, payload VARIANT)
+        USING iceberg
+        TBLPROPERTIES ('format-version' = '2')
+    """)
+except Exception as e:
+    java = getattr(e, "java_exception", None)
+    lines = (java.getMessage() if java else str(e)).strip().splitlines()
+    print('expected error:', ' | '.join(l.strip() for l in lines[:2])[:300])
