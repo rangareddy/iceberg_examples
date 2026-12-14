@@ -7,8 +7,8 @@ CREATE CATALOG iceberg_catalog WITH (
   'warehouse' = 'file:///tmp/iceberg_warehouse'
 );
 USE CATALOG iceberg_catalog;
-CREATE DATABASE IF NOT EXISTS db;
-USE db;
+CREATE DATABASE IF NOT EXISTS flink_views_db;
+USE flink_views_db;
 
 CREATE VIEW recent_events AS SELECT id, event_ts FROM events WHERE event_ts > TIMESTAMP '2026-01-01 00:00:00';
 SELECT * FROM recent_events;

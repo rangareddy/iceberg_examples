@@ -1,44 +1,76 @@
-# Feature 1: geometry and geography types on Spark 4.1
-# Tested on a local Spark 4.1.4 (pip install pyspark==4.1.4) with Iceberg 1.12.0.
-
+# Feature 1: geometry and geography types on a v3 table
+# Part of the Apache Iceberg 1.12.0 upgrade guide: https://rangareddy.github.io/ApacheIceberg1120UpgradeGuide/
+# Run it with ./run.sh 01_geospatial.py, or paste it into the PySpark shell from Step 2 of the guide.
 from pyspark.sql import SparkSession
-import shutil
-# start from empty warehouse, checkpoint and Spark warehouse folders
-for folder in ("/tmp/iceberg_warehouse", "/tmp/iceberg_spark_catalog_warehouse",
-               "/tmp/spark_warehouse", "/tmp/iceberg_checkpoints"):
-    shutil.rmtree(folder, ignore_errors=True)
-spark = (SparkSession.builder.master("local[2]")
-  .config("spark.sql.catalogImplementation", "in-memory")
-  .config("spark.sql.warehouse.dir", "file:///tmp/spark_warehouse")
-  .config("spark.ui.enabled", "false")
-  .config("spark.sql.shuffle.partitions", "2")
-  .config("spark.sql.extensions", "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions")
-  .config("spark.sql.catalog.iceberg_catalog", "org.apache.iceberg.spark.SparkCatalog")
-  .config("spark.sql.catalog.iceberg_catalog.type", "hadoop")
-  .config("spark.sql.catalog.iceberg_catalog.warehouse", "file:///tmp/iceberg_warehouse")
-  .getOrCreate())
+
+spark = SparkSession.builder.getOrCreate()   # the PySpark shell already provides `spark`
 spark.sparkContext.setLogLevel("ERROR")
-spark.sql("CREATE NAMESPACE IF NOT EXISTS iceberg_catalog.db")
 
-def attempt(label, sql):
-    """Run a statement and print either OK or the first line of the error."""
-    try:
-        spark.sql(sql)
-        print(label, "-> OK", flush=True)
-    except Exception as e:
-        je = getattr(e, "java_exception", None)
-        msg = je.getMessage() if je is not None else str(e)
-        print(label, "-> ERROR:", " | ".join(l.strip() for l in msg.strip().splitlines()[:3])[:260], flush=True)
+# Step 3 of the guide creates every namespace once; this line makes the file runnable on its own.
+spark.sql("CREATE NAMESPACE IF NOT EXISTS iceberg_catalog.geospatial_db")
 
-
-attempt("geometry column, geospatial setting off",
-        "CREATE TABLE iceberg_catalog.db.g0 (id INT, g GEOMETRY(4326)) USING iceberg TBLPROPERTIES ('format-version'='3')")
+# 1.11 and earlier: WKB bytes in a BINARY column, plus a naming convention
+spark.sql("""
+    CREATE TABLE IF NOT EXISTS iceberg_catalog.geospatial_db.places (
+        id INT,
+        g_wkb BINARY,
+        h_wkb BINARY
+    )
+    USING iceberg
+    TBLPROPERTIES (
+        'format-version' = '2'
+    )
+""")
 
 spark.sql("SET spark.sql.geospatial.enabled=true")
-attempt("geometry column on a v2 table",
-        "CREATE TABLE iceberg_catalog.db.g1 (id INT, g GEOMETRY(4326)) USING iceberg TBLPROPERTIES ('format-version'='2')")
 
-spark.sql("""CREATE TABLE iceberg_catalog.db.geo (id INT, g GEOMETRY(4326), h GEOGRAPHY(4326)) USING iceberg
-             TBLPROPERTIES ('format-version'='3')""")
-spark.sql("DESCRIBE iceberg_catalog.db.geo").show(truncate=False)
-print("table format-version:", spark.sql("SHOW TBLPROPERTIES iceberg_catalog.db.geo ('format-version')").first()[1])
+# Create the Iceberg v3 table
+spark.sql("""
+    CREATE TABLE IF NOT EXISTS iceberg_catalog.geospatial_db.city_locations (
+        id INT,
+        g GEOMETRY(4326),
+        h GEOGRAPHY(4326)
+    )
+    USING iceberg
+    TBLPROPERTIES ('format-version'='3')
+""")
+
+# Insert 3 records using WKB hex (lon/lat in EPSG:4326)
+# 1: Bengaluru POINT(77.5946 12.9716)
+# 2: Mysuru    POINT(76.6394 12.2958)
+# 3: Chennai   POINT(80.2707 13.0827)
+spark.sql("""
+    INSERT INTO iceberg_catalog.geospatial_db.city_locations VALUES
+        (
+            1,
+            ST_SetSrid(ST_GeomFromWKB(X'0101000000E78C28ED0D6653405396218E75F12940'), 4326),
+            ST_GeogFromWKB(X'0101000000E78C28ED0D6653405396218E75F12940')
+        ),
+        (
+            2,
+            ST_SetSrid(ST_GeomFromWKB(X'0101000000FE43FAEDEB2853404850FC1873972840'), 4326),
+            ST_GeogFromWKB(X'0101000000FE43FAEDEB2853404850FC1873972840')
+        ),
+        (
+            3,
+            ST_SetSrid(ST_GeomFromWKB(X'0101000000BEC117265311544027C286A7572A2A40'), 4326),
+            ST_GeogFromWKB(X'0101000000BEC117265311544027C286A7572A2A40')
+        )
+""")
+
+# Query the data
+spark.sql("""
+    SELECT 
+        id,
+        ST_Srid(g) AS geom_srid,
+        hex(ST_AsBinary(g)) AS geom_wkb_hex,
+        ST_Srid(h) AS geog_srid,
+        hex(ST_AsBinary(h)) AS geog_wkb_hex
+    FROM iceberg_catalog.geospatial_db.city_locations
+    WHERE ST_Srid(g) = 4326
+      AND ST_AsBinary(g) IN (
+          X'0101000000E78C28ED0D6653405396218E75F12940',
+          X'0101000000FE43FAEDEB2853404850FC1873972840'
+      )
+    ORDER BY id
+""").show(truncate=False)
