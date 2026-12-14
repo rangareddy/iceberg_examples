@@ -20,13 +20,15 @@ def run(name, options):
     query = (spark.readStream.format("rate").option("rowsPerSecond", 5).load()
         .writeStream.format("iceberg").options(**options)
         .outputMode("append").trigger(processingTime="1 second")
-        .option("checkpointLocation", f"/tmp/iceberg_checkpoints/{name}")
+        .option("checkpointLocation", f"/tmp/checkpoints/{name}")
         .toTable(f"iceberg_catalog.streaming_db.events_{name}"))
     time.sleep(14)
     query.stop()
+    batches = [p["durationMs"]["addBatch"] for p in query.recentProgress if "addBatch" in p.get("durationMs", {})]
     snapshots = spark.sql(f"SELECT count(*) FROM iceberg_catalog.streaming_db.events_{name}.snapshots").first()[0]
     manifests = spark.sql(f"SELECT count(*) FROM iceberg_catalog.streaming_db.events_{name}.manifests").first()[0]
-    print(f"{name}: snapshots={snapshots} manifests={manifests}")
+    print(f"{name}: snapshots={snapshots} manifests={manifests} average addBatch={sum(batches) / max(1, len(batches)):.0f} ms")
 
+spark.sql("CREATE NAMESPACE IF NOT EXISTS iceberg_catalog.streaming_db")
 run("fast_append", {})
 run("merge_append", {"use-merge-append-for-streaming": "true"})

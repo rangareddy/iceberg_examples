@@ -9,19 +9,6 @@ spark.sparkContext.setLogLevel("ERROR")
 # Step 3 of the guide creates every namespace once; this line makes the file runnable on its own.
 spark.sql("CREATE NAMESPACE IF NOT EXISTS iceberg_catalog.geospatial_db")
 
-# 1.11 and earlier: WKB bytes in a BINARY column, plus a naming convention
-spark.sql("""
-    CREATE TABLE IF NOT EXISTS iceberg_catalog.geospatial_db.places (
-        id INT,
-        g_wkb BINARY,
-        h_wkb BINARY
-    )
-    USING iceberg
-    TBLPROPERTIES (
-        'format-version' = '2'
-    )
-""")
-
 spark.sql("SET spark.sql.geospatial.enabled=true")
 
 # Create the Iceberg v3 table
@@ -74,3 +61,11 @@ spark.sql("""
       )
     ORDER BY id
 """).show(truncate=False)
+
+# This statement fails on purpose. In the PySpark shell you see the full traceback.
+try:
+    spark.sql("SELECT ST_Contains(g, g) FROM iceberg_catalog.geospatial_db.city_locations")
+except Exception as e:
+    java = getattr(e, "java_exception", None)
+    lines = (java.getMessage() if java else str(e)).strip().splitlines()
+    print('expected error:', ' | '.join(l.strip() for l in lines[:2])[:300])

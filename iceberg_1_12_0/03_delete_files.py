@@ -30,5 +30,3 @@ spark.sql("""
     FROM iceberg_catalog.delete_files_db.orders_v3.position_deletes
     LIMIT 3
 """).show()
-
-spark.sql("SELECT count(*) AS delete_files FROM iceberg_catalog.delete_files_db.orders_v2.delete_files").show()

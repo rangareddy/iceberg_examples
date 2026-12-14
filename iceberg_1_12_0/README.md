@@ -55,10 +55,10 @@ Each namespace is named for its feature.
 
 | File | Feature | Namespace |
 |:--|:--|:--|
-| `01_geospatial.py` | `geometry` and `geography` on a v3 table | `geospatial_db` |
+| `01_geospatial.py` | `geometry` and `geography` on a v3 table, and the missing spatial predicates | `geospatial_db` |
 | `02_hilbert.py` | Hilbert clustering next to Z-order, with a benchmark | `hilbert_db` |
 | `03_delete_files.py` | Delete files on v2 (Parquet) and v3 (Puffin deletion vector) | `delete_files_db` |
-| `04_variant.py` | A Variant column on a v3 table, and the failed read on a shredded table that doesn't project it | `variant_db` |
+| `04_variant.py` | A Variant column on a v3 table, the failed read on a shredded table that doesn't project it, and a mixed-types fixture | `variant_db` |
 | `05_rest_purge.py` | `DROP TABLE PURGE` delegated to a REST catalog | `rest_db` |
 | `06_rest_unregister.py` | The REST unregister endpoint, then `register_table` | `rest_db` |
 | `07_procedures.py` | `sort_by`, `max-file-group-input-files`, `ignore_missing_files` | `procedures_db`, `spark_catalog.migration_db` |
